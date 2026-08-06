@@ -1,0 +1,20 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.env
+
+# Cloned repos (can be huge, don't commit them)
+repos/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# Neo4j
+*.db
+
+# OS
+.DS_Store
+Thumbs.db
