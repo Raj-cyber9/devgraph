@@ -1,91 +1,144 @@
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { askQuestion } from "../api/devgraphApi";
+import { extractMentions } from "../lib/mentions";
 
-export default function ChatPanel({ repoName, pendingQuestion, onPendingQuestionHandled }) {
+const SUGGESTIONS = [
+  "How does routing work?",
+  "What does this repo depend on?",
+  "Where is error handling done?",
+];
+
+const clock = (t) =>
+  new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+
+export default function ChatPanel({ repoName, pending, onPendingHandled, onMentions }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const bottomRef = useRef(null);
-
-  // ✅ NEW — when a node is clicked in the graph, auto-send the question
-  useEffect(() => {
-    if (!pendingQuestion) return;
-    onPendingQuestionHandled();
-    sendQuestion(pendingQuestion);
-  }, [pendingQuestion]);
+  const busy = useRef(false);
+  const queue = useRef([]);
+  const runRef = useRef(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, thinking]);
 
-  // Extract send logic into a reusable function
-  const sendQuestion = async (question) => {
-    setMessages((m) => [...m, { role: "user", text: question }]);
+  const run = async (question) => {
+    busy.current = true;
+    setMessages((m) => [...m, { role: "user", text: question, at: Date.now() }]);
     setThinking(true);
-
     try {
       const res = await askQuestion(repoName, question);
-      setMessages((m) => [...m, { role: "assistant", text: res.answer }]);
-    } catch {
-      setMessages((m) => [...m, { role: "assistant", text: "// error reaching backend" }]);
+      const text = res.answer || "The backend returned an empty answer.";
+      setMessages((m) => [...m, { role: "assistant", text, intent: res.intent_detected, at: Date.now() }]);
+      onMentions?.(extractMentions(text));
+    } catch (err) {
+      const why =
+        err.code === "ERR_NETWORK"
+          ? "Could not reach the backend on port 8000. Check that uvicorn is running."
+          : "The backend returned an error. Check the uvicorn terminal for details.";
+      setMessages((m) => [...m, { role: "assistant", text: why, bad: true, at: Date.now() }]);
     } finally {
+      busy.current = false;
       setThinking(false);
+      const next = queue.current.shift();
+      if (next) runRef.current(next);
     }
   };
+  runRef.current = run;
 
-  const send = async (e) => {
-    e.preventDefault();
-    const q = input.trim();
-    if (!q || thinking) return;
-    setInput("");
-    await sendQuestion(q);
+  const ask = (question) => {
+    if (!repoName || !question.trim()) return;
+    if (busy.current) queue.current.push(question);
+    else run(question);
   };
 
-  // ... rest of the component stays the same
+  // A node was clicked in the graph.
+  useEffect(() => {
+    if (!pending) return;
+    ask(pending.text);
+    onPendingHandled?.();
+  }, [pending]);
+
+  const submit = (e) => {
+    e.preventDefault();
+    const q = input.trim();
+    if (!q) return;
+    setInput("");
+    ask(q);
+  };
 
   return (
-    <>
-      <div className="chat-messages">
+    <div className="chat">
+      <div className="chat-log" aria-live="polite">
         {messages.length === 0 && (
           <div className="chat-empty">
-            <p>// ready to answer questions about {repoName}</p>
-            <p>// try: "how does routing work?"</p>
-            <p>// try: "what does the Flask class depend on?"</p>
-            <p>// try: "which files handle requests?"</p>
+            {repoName ? (
+              <>
+                <p>
+                  Ask anything about <b>{repoName}</b>. Answers come from the knowledge graph, so they name real files,
+                  classes and functions.
+                </p>
+                <p>You can also click a node in the graph and the question is asked for you.</p>
+                <div className="chips">
+                  {SUGGESTIONS.map((s) => (
+                    <button key={s} type="button" className="chip" onClick={() => ask(s)}>
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <p>No repository loaded yet.</p>
+                <p>Paste a GitHub URL in the command bar above and press Run. When the graph is ready, you can ask questions here.</p>
+              </>
+            )}
           </div>
         )}
 
         {messages.map((msg, i) => (
-          <div key={i} className={`chat-msg ${msg.role}`}>
-            <div className="chat-msg-label">
-              {msg.role === "user" ? "> you" : "// devgraph"}
+          <article key={i} className={`msg ${msg.role} ${msg.bad ? "bad" : ""}`}>
+            <header className="msg-head">
+              <span className="msg-time">{clock(msg.at)}</span>
+              <span className="msg-who">{msg.role === "user" ? "you" : "devgraph"}</span>
+              {msg.intent && <span className="tag">{msg.intent.replace(/_/g, " ")}</span>}
+            </header>
+            <div className="msg-body">
+              {msg.role === "assistant" ? (
+                <ReactMarkdown components={{ a: (p) => <a {...p} target="_blank" rel="noreferrer" /> }}>
+                  {msg.text}
+                </ReactMarkdown>
+              ) : (
+                msg.text
+              )}
             </div>
-            <div className="chat-msg-body">
-              {msg.role === "assistant"
-                ? <ReactMarkdown>{msg.text}</ReactMarkdown>
-                : msg.text}
-            </div>
-          </div>
+          </article>
         ))}
 
         {thinking && (
-          <div className="chat-thinking">// thinking...</div>
+          <div className="thinking" role="status">
+            Reading the graph<span className="caret" aria-hidden="true" />
+          </div>
         )}
-
         <div ref={bottomRef} />
       </div>
 
-      <form className="chat-input-row" onSubmit={send}>
-        <span>&gt;</span>
+      <form className="chat-form" onSubmit={submit}>
+        <span className="chat-prompt" aria-hidden="true">&gt;</span>
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="ask anything about this codebase..."
-          disabled={thinking}
+          placeholder={repoName ? `Ask about ${repoName}` : "Load a repository first"}
+          disabled={!repoName}
+          aria-label="Question about the repository"
         />
-        <button type="submit" disabled={thinking || !input.trim()}>Send</button>
+        <button type="submit" className="btn small" disabled={!repoName || !input.trim()}>
+          Send
+        </button>
       </form>
-    </>
+    </div>
   );
 }

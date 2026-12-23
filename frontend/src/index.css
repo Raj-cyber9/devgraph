@@ -1,18 +1,57 @@
-@import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Press+Start+2P&display=swap");
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
+:root {
+  /* Gruvbox-derived warm dark base */
+  --bg: #1d2021;
+  --bg-1: #282828;
+  --bg-2: #32302f;
+  --bg-3: #3c3836;
+  --bg-4: #504945;
+  --line: #665c54;
+  --line-soft: #3c3836;
+  --grid: #2e2b2a;
+
+  --fg: #ebdbb2;
+  --fg-bright: #fbf1c7;
+  --fg-dim: #a89984;
+  --fg-faint: #928374;
+
+  /* one colour per node type, reused everywhere */
+  --amber: #fabd2f;
+  --amber-deep: #b57614;
+  --aqua: #8ec07c;
+  --pink: #d3869b;
+  --orange: #fe8019;
+  --red: #fb4934;
+  --green: #b8bb26;
+
+  --font-pixel: "Press Start 2P", ui-monospace, monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  color-scheme: dark;
 }
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
 
 body {
-  background: #0a0a0a;
-  color: #e0e0e0;
-  font-family: 'Share Tech Mono', 'Courier New', monospace;
-  min-height: 100vh;
+  margin: 0;
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--grid) 1px, transparent 1.5px);
+  background-size: 22px 22px;
+  color: var(--fg);
+  font: 400 13px/1.6 var(--font-mono);
 }
 
-::-webkit-scrollbar { width: 4px; }
-::-webkit-scrollbar-track { background: #0a0a0a; }
-::-webkit-scrollbar-thumb { background: #00aa2b; border-radius: 2px; }
+::selection { background: var(--amber); color: var(--bg); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px dashed var(--amber); outline-offset: 2px; }
+
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: var(--bg-1); }
+::-webkit-scrollbar-thumb { background: var(--bg-4); border: 3px solid var(--bg-1); }
+::-webkit-scrollbar-thumb:hover { background: var(--line); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

@@ -1,191 +1,209 @@
-import { useState, useEffect, useRef } from "react";
-import cytoscape from "cytoscape";
-import coseBilkent from "cytoscape-cose-bilkent";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import GraphCanvas from "./GraphCanvas";
+import { computeLayout } from "../lib/layout";
+import { makeDemoGraph } from "../lib/demo";
 import { getGraphData } from "../api/devgraphApi";
 
-cytoscape.use(coseBilkent);
+const TYPES = [
+  { key: "File", label: "file", shape: "hollow" },
+  { key: "Class", label: "class", shape: "diamond" },
+  { key: "Function", label: "fn", shape: "small" },
+];
+const TYPE_VAR = { File: "var(--amber)", Class: "var(--aqua)", Function: "var(--pink)" };
+const ALL_ON = { File: true, Class: true, Function: true };
+const DEFAULT_REPO_VIEW = { File: true, Class: true, Function: false };
 
-const COLORS = { File: "#6366f1", Class: "#22c55e", Function: "#f59e0b" };
+let demoLayout = null;
+const getDemoLayout = () => (demoLayout ??= computeLayout(makeDemoGraph()));
 
-export default function GraphView({ repoName, onNodeClick }) {
-  const containerRef = useRef(null);
-  const cyRef = useRef(null);
-  const [rawData, setRawData] = useState({ nodes: [], links: [] });
-  const [isLoading, setIsLoading] = useState(true);
-  const [visible, setVisible] = useState({ File: true, Class: true, Function: false });
-  const [nodeCount, setNodeCount] = useState(0);
+export default function GraphView({ repoName, fx, onToggleFx, onNodeClick, onHover, onStats, mentions, overlay }) {
+  const canvasRef = useRef(null);
+  const [layout, setLayout] = useState(null);
+  const [phase, setPhase] = useState("idle"); // idle | loading | layout | ready | empty | error
+  const [visible, setVisible] = useState(ALL_ON);
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(null);
+  const [hover, setHover] = useState(null);
 
-  // Fetch graph data when repo changes
+  // Load the repo graph, then compute the layout on the next tick so the
+  // "computing layout" message gets a chance to paint first.
   useEffect(() => {
+    setSelected(null);
+    setHover(null);
+    setQuery("");
+    if (!repoName) {
+      setLayout(null);
+      setPhase("idle");
+      setVisible(ALL_ON);
+      return undefined;
+    }
     let cancelled = false;
-    setIsLoading(true);
+    let timer;
+    setLayout(null);
+    setVisible(DEFAULT_REPO_VIEW);
+    setPhase("loading");
     getGraphData(repoName)
-      .then((d) => { if (!cancelled) { setRawData(d); setIsLoading(false); } })
-      .catch(() => { if (!cancelled) setIsLoading(false); });
-    return () => { cancelled = true; };
+      .then((data) => {
+        if (cancelled) return;
+        if (!data.nodes?.length) {
+          setPhase("empty");
+          return;
+        }
+        setPhase("layout");
+        timer = setTimeout(() => {
+          if (cancelled) return;
+          setLayout(computeLayout(data));
+          setPhase("ready");
+        }, 40);
+      })
+      .catch(() => {
+        if (!cancelled) setPhase("error");
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [repoName]);
 
-  // Rebuild cytoscape whenever data or filters change
+  const active = repoName ? layout : getDemoLayout();
+
+  const counts = useMemo(() => {
+    const c = { File: 0, Class: 0, Function: 0 };
+    if (active) for (const n of active.nodes) c[n.type] += 1;
+    return c;
+  }, [active]);
+
   useEffect(() => {
-    if (isLoading || !containerRef.current) return;
+    if (repoName && layout) onStats?.({ ...counts, links: layout.links.length });
+    else onStats?.(null);
+  }, [repoName, layout, counts, onStats]);
 
-    const visibleNodes = rawData.nodes.filter((n) => visible[n.type]);
-    const visibleIds = new Set(visibleNodes.map((n) => n.id));
-    const visibleLinks = rawData.links.filter((l) => {
-      const s = typeof l.source === "object" ? l.source.id : l.source;
-      const t = typeof l.target === "object" ? l.target.id : l.target;
-      return visibleIds.has(s) && visibleIds.has(t);
-    });
+  const handleHover = useCallback(
+    (info) => {
+      setHover(info);
+      onHover?.(info);
+    },
+    [onHover]
+  );
+  const handleClick = useCallback(
+    (info) => {
+      setSelected(info);
+      if (repoName) onNodeClick?.(info);
+    },
+    [repoName, onNodeClick]
+  );
+  const handleBackground = useCallback(() => setSelected(null), []);
 
-    setNodeCount(visibleNodes.length);
+  const toggle = (key) => setVisible((v) => ({ ...v, [key]: !v[key] }));
+  const info = hover || selected;
 
-    if (cyRef.current) { cyRef.current.destroy(); cyRef.current = null; }
+  const meta = (i) => {
+    const parts = [];
+    if (i.neighbors.File) parts.push(`${i.neighbors.File} ${i.neighbors.File === 1 ? "file" : "files"}`);
+    if (i.neighbors.Class) parts.push(`${i.neighbors.Class} ${i.neighbors.Class === 1 ? "class" : "classes"}`);
+    if (i.neighbors.Function) parts.push(`${i.neighbors.Function} ${i.neighbors.Function === 1 ? "function" : "functions"}`);
+    return parts.length ? `Connected to ${parts.join(", ")}` : "No connections";
+  };
 
-    cyRef.current = cytoscape({
-      container: containerRef.current,
-      elements: [
-        ...visibleNodes.map((n) => ({
-          data: { id: n.id, label: n.label, type: n.type }
-        })),
-        ...visibleLinks.map((l, i) => ({
-          data: {
-            id: `e${i}`,
-            source: typeof l.source === "object" ? l.source.id : l.source,
-            target: typeof l.target === "object" ? l.target.id : l.target,
-          },
-        })),
-      ],
-      layout: {
-        name: "cose-bilkent",
-        padding: 50,
-        nodeDimensionsIncludeLabels: true,
-        idealEdgeLength: 80,
-        edgeElasticity: 0.45,
-        nestingFactor: 0.1,
-        gravity: 0.25,
-        numIter: 2500,
-        tile: true,
-        animate: false,
-        randomize: false,
-        tilingPaddingVertical: 10,
-        tilingPaddingHorizontal: 10,
-      },
-      style: [
-        {
-          selector: "node",
-          style: {
-            label: "data(label)",
-            "text-valign": "bottom",
-            "text-halign": "center",
-            "font-size": "9px",
-            "font-family": "Courier New, monospace",
-            color: "#888",
-            "text-outline-color": "#0a0a0a",
-            "text-outline-width": "2px",
-            width: 14,
-            height: 14,
-          },
-        },
-        {
-          selector: "node[type='File']",
-          style: { "background-color": "#6366f1", width: 20, height: 20 }
-        },
-        {
-          selector: "node[type='Class']",
-          style: { "background-color": "#22c55e", width: 14, height: 14 }
-        },
-        {
-          selector: "node[type='Function']",
-          style: { "background-color": "#f59e0b", width: 9, height: 9 }
-        },
-        {
-          selector: "edge",
-          style: {
-            width: 1,
-            "line-color": "#1e1e1e",
-            "target-arrow-color": "#2a2a2a",
-            "target-arrow-shape": "triangle",
-            "curve-style": "bezier",
-          },
-        },
-        {
-          // Normal selected state
-          selector: "node:selected",
-          style: {
-            "border-width": 2,
-            "border-color": "#00ff41",
-          },
-        },
-        {
-          // Highlighted state when clicked for chat
-          selector: "node.highlighted",
-          style: {
-            "border-width": 3,
-            "border-color": "#00ff41",
-            "background-color": "#00ff41",
-          },
-        },
-      ],
-      userZoomingEnabled: true,
-      userPanningEnabled: true,
-      boxSelectionEnabled: false,
-    });
-
-    // Click handler — fires onNodeClick and highlights the node
-    cyRef.current.on("tap", "node", (e) => {
-      const node = e.target;
-
-      // Remove highlight from all other nodes first
-      cyRef.current.nodes().removeClass("highlighted");
-      // Highlight the clicked node
-      node.addClass("highlighted");
-
-      if (onNodeClick) {
-        onNodeClick({
-          label: node.data("label"),
-          type: node.data("type"),
-          id: node.data("id"),
-        });
-      }
-    });
-
-    // Click on empty canvas — remove all highlights
-    cyRef.current.on("tap", (e) => {
-      if (e.target === cyRef.current) {
-        cyRef.current.nodes().removeClass("highlighted");
-      }
-    });
-
-    return () => {
-      if (cyRef.current) { cyRef.current.destroy(); cyRef.current = null; }
-    };
-  }, [rawData, visible, isLoading]);
-
-  const toggle = (t) => setVisible((p) => ({ ...p, [t]: !p[t] }));
-
-  if (isLoading) return <div className="graph-status">// loading graph...</div>;
+  const message = {
+    loading: "Reading the graph from Neo4j",
+    layout: "Arranging the nodes",
+    empty: "The graph is empty. Run the analysis again.",
+    error: "Could not load graph data. Is the backend running?",
+  }[phase];
 
   return (
-    <>
-      <div className="graph-controls">
-        {Object.keys(COLORS).map((t) => (
-          <button
-            key={t}
-            className={`graph-toggle ${visible[t] ? "active" : ""}`}
-            onClick={() => toggle(t)}
-          >
-            <i style={{ background: COLORS[t] }} />
-            {t}
-          </button>
-        ))}
-        <span className="graph-count">{nodeCount} nodes</span>
+    <div className="gv">
+      <div className="gtools">
+        <div className="gtools-group" role="group" aria-label="Show node types">
+          {TYPES.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              className={`tog ${visible[t.key] ? "on" : ""}`}
+              aria-pressed={visible[t.key]}
+              onClick={() => toggle(t.key)}
+              style={{ "--c": TYPE_VAR[t.key] }}
+            >
+              <span className={`shape ${t.shape}`} aria-hidden="true" />
+              {t.label}
+              <span className="tog-count">{counts[t.key]}</span>
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className={`tog ${fx === "magnet" ? "on" : ""}`}
+          aria-pressed={fx === "magnet"}
+          onClick={onToggleFx}
+          title="Nodes lean toward your cursor. Turn off for a still graph."
+        >
+          cursor lens
+        </button>
+        <label className="search">
+          <span aria-hidden="true">/</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") canvasRef.current?.focusMatches();
+              if (e.key === "Escape") setQuery("");
+            }}
+            placeholder="find a node"
+            aria-label="Find a node by name"
+            spellCheck={false}
+          />
+        </label>
       </div>
 
-      <div className="graph-container" ref={containerRef} />
+      <div className="stage">
+        {active && (
+          <GraphCanvas
+            ref={canvasRef}
+            layout={active}
+            visible={visible}
+            query={query}
+            mentionLabels={mentions}
+            selectedId={selected?.id}
+            fx={fx}
+            onHover={handleHover}
+            onNodeClick={handleClick}
+            onBackgroundClick={handleBackground}
+          />
+        )}
 
-      <div className="graph-empty-hint">
-        click node to ask · scroll to zoom · drag to pan
+        {message && (
+          <div className={`stage-msg ${phase === "error" ? "bad" : ""}`} role="status">
+            {message}
+            {(phase === "loading" || phase === "layout") && <span className="caret" aria-hidden="true" />}
+          </div>
+        )}
+
+        {overlay}
+
+        {info && (
+          <div className="inspector" style={{ "--c": TYPE_VAR[info.type] }}>
+            <div className="insp-head">
+              <span className="insp-type">{info.type === "Function" ? "fn" : info.type.toLowerCase()}</span>
+              <span className="insp-name">{info.label}</span>
+            </div>
+            <div className="insp-path">{info.path}</div>
+            <div className="insp-meta">{meta(info)}</div>
+            {repoName && <div className="insp-hint">{hover ? "Click to ask about this" : "Selected"}</div>}
+          </div>
+        )}
+
+        {active && (
+          <div className="zoom" role="group" aria-label="Zoom">
+            <button type="button" onClick={() => canvasRef.current?.zoomBy(1.4)} aria-label="Zoom in">+</button>
+            <button type="button" onClick={() => canvasRef.current?.zoomBy(1 / 1.4)} aria-label="Zoom out">−</button>
+            <button type="button" className="fit" onClick={() => canvasRef.current?.fit()} aria-label="Fit graph to view">fit</button>
+          </div>
+        )}
+
+        <p className="stage-hint">Hover to inspect. Click to ask. Scroll to zoom. Drag to pan. Double-click to fit.</p>
       </div>
-    </>
+    </div>
   );
 }

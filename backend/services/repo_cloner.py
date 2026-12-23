@@ -1,9 +1,9 @@
-import os
-import shutil
-from git import Repo, GitCommandError
+import os                                                                                    # lets python interact with the operating system to create files
+import shutil                                                                                # provides file management operations , used to delete a repo file in this code
+from git import Repo, GitCommandError                                                        # git is a python package , repo is used to interact with the git repositories , 
 
-# repos will be stored
-REPOS_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "repos")
+# this is the folder repos will be stored
+REPOS_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "repos")                     # ".." means go up a level in the file , start from this file go up two levels and enter the repos folder
 
 
 def get_repo_name(github_url: str) -> str:
@@ -11,7 +11,7 @@ def get_repo_name(github_url: str) -> str:
     Extracts the repo name from a GitHub URL.
     e.g. https://github.com/pallets/flask  →  flask
     """
-    return github_url.rstrip("/").split("/")[-1].replace(".git", "")
+    return github_url.rstrip("/").split("/")[-1].replace(".git", "")                         # https://github.com/pallets/flask.git/  -> https://github.com/pallets/flask.git -> flask.git -> flask                   
 
 
 def clone_repo(github_url: str) -> dict:
@@ -21,7 +21,7 @@ def clone_repo(github_url: str) -> dict:
     """
 
    
-    os.makedirs(REPOS_DIR, exist_ok=True)
+    os.makedirs(REPOS_DIR, exist_ok=True)                                                    # creates the folder on the REPOS_DIR path , checks for error
 
     repo_name = get_repo_name(github_url)
     local_path = os.path.join(REPOS_DIR, repo_name)
