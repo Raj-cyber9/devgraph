@@ -73,7 +73,7 @@ function rebuild(s, layout) {
   s.nodes = layout.nodes.map((n) => ({ ...n, hx: n.x, hy: n.y, vx: 0, vy: 0, visible: true, sx: 0, sy: 0, pr: 0 }));
   s.byId = new Map(s.nodes.map((n) => [n.id, n]));
   s.adj = layout.adj;
-  s.links = layout.links.map((l) => [s.byId.get(l.s), s.byId.get(l.t)]);
+  s.links = layout.links.map((l) => [s.byId.get(l.s), s.byId.get(l.t), l.kind]);
   s.labelMap = new Map();
   for (const n of s.nodes) {
     const list = s.labelMap.get(n.label);
@@ -109,7 +109,15 @@ function makeInfo(s, n) {
     const o = s.byId.get(id);
     if (o) neighbors[o.type] += 1;
   }
-  return { id: n.id, label: n.label, type: n.type, path: parseNodePath(n), neighbors };
+  return {
+    id: n.id,
+    label: n.label,
+    type: n.type,
+    kind: n.kind || null,
+    language: n.language || null,
+    path: parseNodePath(n),
+    neighbors,
+  };
 }
 
 function fitTo(s, list, animate, maxK = 2.4) {
@@ -294,16 +302,27 @@ function draw(ctx, s, now) {
     n.pr = Math.round(nodePx(n, cam.k));
   }
 
-  // links
+  // links: solid for "contains", dashed for file-to-file imports
   ctx.lineWidth = 1;
   ctx.strokeStyle = hexToRgba(P.dim, focus ? 0.07 : 0.26);
   ctx.beginPath();
-  for (const [a, b] of s.links) {
-    if (!a.visible || !b.visible) continue;
+  for (const [a, b, kind] of s.links) {
+    if (kind === "imports" || !a.visible || !b.visible) continue;
     ctx.moveTo(a.sx, a.sy);
     ctx.lineTo(b.sx, b.sy);
   }
   ctx.stroke();
+
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = hexToRgba(P.aqua, focus ? 0.06 : 0.2);
+  ctx.beginPath();
+  for (const [a, b, kind] of s.links) {
+    if (kind !== "imports" || !a.visible || !b.visible) continue;
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
 
   if (focus) {
     ctx.lineWidth = 2;

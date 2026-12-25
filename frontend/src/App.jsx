@@ -7,9 +7,6 @@ import StatusBar from "./components/StatusBar";
 import { cloneRepo, buildGraph } from "./api/devgraphApi";
 import "./App.css";
 
-const repoNameFromUrl = (u) =>
-  u.trim().replace(/\/+$/, "").split("/").pop().replace(/\.git$/, "");
-
 const questionFor = (node) => {
   if (node.type === "File") return `What does ${node.label} do?`;
   if (node.type === "Class") return `What is the ${node.label} class responsible for?`;
@@ -26,7 +23,9 @@ const readCrt = () => {
 
 export default function App() {
   const [url, setUrl] = useState("");
-  const [repo, setRepo] = useState(null);
+  const [repo, setRepo] = useState(null); // backend id, e.g. "pallets__flask"
+  const [label, setLabel] = useState(null); // what to show people, e.g. "pallets/flask"
+  const [languages, setLanguages] = useState(null);
   const [stage, setStage] = useState("idle"); // idle | cloning | building | ready | error
   const [error, setError] = useState("");
   const [pending, setPending] = useState(null);
@@ -45,15 +44,15 @@ export default function App() {
     setError("");
     try {
       setStage("cloning");
-      const cloned = await cloneRepo(target);
-      if (cloned.status === "error") throw new Error(cloned.error || "git could not clone that URL");
+      await cloneRepo(target);
 
       setStage("building");
       const built = await buildGraph(target);
-      if (built.error) throw new Error(built.error);
 
       setMentions([]);
-      setRepo(repoNameFromUrl(target));
+      setRepo(built.repo); // the backend decides the id, so two owners' "utils" repos never clash
+      setLabel(built.display);
+      setLanguages(built.languages);
       setStage("ready");
     } catch (err) {
       setStage("error");
@@ -107,10 +106,10 @@ export default function App() {
         </a>
       </header>
 
-      <CommandBar url={url} setUrl={setUrl} onSubmit={analyze} stage={stage} error={error} />
+      <CommandBar url={url} setUrl={setUrl} onSubmit={analyze} stage={stage} error={error} languages={languages} />
 
       <main className="workspace">
-        <Window title="graph" note={repo ?? "demo data"} className="win-graph">
+        <Window title="graph" note={label ?? "demo data"} className="win-graph">
           <GraphView
             repoName={repo}
             fx={fx}
@@ -132,10 +131,11 @@ export default function App() {
           />
         </Window>
 
-        <Window title="ask" note={repo ?? "waiting for a repo"} className="win-chat">
+        <Window title="ask" note={label ?? "waiting for a repo"} className="win-chat">
           <ChatPanel
             key={repo ?? "none"}
             repoName={repo}
+            label={label}
             pending={pending}
             onPendingHandled={() => setPending(null)}
             onMentions={setMentions}
@@ -143,7 +143,7 @@ export default function App() {
         </Window>
       </main>
 
-      <StatusBar stage={stage} repo={repo} stats={stats} hover={hover} fx={fx} crt={crt} onToggleCrt={toggleCrt} />
+      <StatusBar stage={stage} repo={label} stats={stats} hover={hover} fx={fx} crt={crt} onToggleCrt={toggleCrt} />
     </div>
   );
 }

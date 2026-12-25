@@ -167,10 +167,21 @@ def _get_dependency_context(service, repo_name, keywords, entities):
             LIMIT 5
         """, {"repo": repo_name, "term": term})
 
-        if deps_by_file or deps_by_class:
+        # in-repo dependencies: which files this one imports, and who imports it
+        deps_files = service.run("""
+            MATCH (r:Repository {name: $repo})-[:CONTAINS]->(f:File)
+            WHERE toLower(f.path) CONTAINS toLower($term)
+            RETURN f.path AS file,
+                   [(f)-[:IMPORTS_FILE]->(d:File) | d.path][..30] AS imports_files,
+                   [(u:File)-[:IMPORTS_FILE]->(f) | u.path][..30] AS imported_by_files
+            LIMIT 5
+        """, {"repo": repo_name, "term": term})
+
+        if deps_by_file or deps_by_class or deps_files:
             results[term] = {
                 "by_file": deps_by_file,
-                "by_class": deps_by_class
+                "by_class": deps_by_class,
+                "in_repo_files": deps_files,
             }
 
     results["most_imported"] = service.run("""
@@ -245,8 +256,17 @@ def _get_impact_context(service, repo_name, keywords, entities):
             LIMIT 5
         """, {"repo": repo_name, "term": term})
 
-        if dependents:
-            results[term] = dependents
+        # files that import a file matching the term: the real blast radius of a change
+        dependent_files = service.run("""
+            MATCH (r:Repository {name: $repo})-[:CONTAINS]->(f:File)
+            WHERE toLower(f.path) CONTAINS toLower($term)
+            RETURN f.path AS file,
+                   [(u:File)-[:IMPORTS_FILE]->(f) | u.path][..40] AS imported_by_files
+            LIMIT 5
+        """, {"repo": repo_name, "term": term})
+
+        if dependents or dependent_files:
+            results[term] = {"modules": dependents, "files": dependent_files}
 
     return results
 
@@ -316,36 +336,38 @@ def retrieve_context(repo_name: str, analysis: dict) -> dict:
 
 def _get_file_detail_context(service, repo_name, question):
     """
-    For questions about a specific file — extracts the filename
-    from the question and returns everything we know about that file.
+    For questions about a specific file: finds the file name in the question
+    and returns everything we know about that file, including which other
+    files it imports and which files import it.
     """
     import re
+    from backend.parsers.languages import EXTENSIONS
 
-    # Extract filename from question — look for anything ending in .py/.js/.ts
-    file_matches = re.findall(r'\b[\w/]+\.(?:py|js|ts|jsx|tsx)\b', question)
+    exts = "|".join(sorted((e[1:] for e in EXTENSIONS), key=len, reverse=True))
+    file_matches = re.findall(rf'[\w./-]+\.(?:{exts})\b', question)
 
     if not file_matches:
         return {}
 
     results = {}
     for filename in file_matches[:2]:
-        # Strip any path prefix — match just on the filename part
         name = filename.split("/")[-1]
 
+        # pattern comprehensions keep this to one row per file (the old chain of
+        # OPTIONAL MATCHes multiplied rows for every function x class x import)
         file_info = service.run("""
             MATCH (r:Repository {name: $repo})-[:CONTAINS]->(f:File)
             WHERE toLower(f.path) ENDS WITH toLower($name)
-            OPTIONAL MATCH (f)-[:CONTAINS]->(fn:Function)
-            OPTIONAL MATCH (f)-[:CONTAINS]->(c:Class)
-            OPTIONAL MATCH (f)-[:IMPORTS]->(m:Module)
-            RETURN f.path as path,
-                   collect(DISTINCT fn.name) as functions,
-                   collect(DISTINCT c.name) as classes,
-                   collect(DISTINCT m.name) as imports
-            LIMIT 1
+            RETURN f.path AS path, f.language AS language, f.lines AS lines,
+                   [(f)-[:CONTAINS]->(c:Class) | c.name + " (" + coalesce(c.kind, "class") + ")"][..40] AS classes,
+                   [(f)-[:CONTAINS]->(fn:Function) | fn.qualname][..80] AS functions,
+                   [(f)-[:IMPORTS]->(m:Module) | m.name][..40] AS external_imports,
+                   [(f)-[:IMPORTS_FILE]->(d:File) | d.path][..30] AS imports_files,
+                   [(u:File)-[:IMPORTS_FILE]->(f) | u.path][..30] AS imported_by_files
+            LIMIT 3
         """, {"repo": repo_name, "name": name})
 
         if file_info:
-            results[name] = file_info[0]
+            results[name] = file_info if len(file_info) > 1 else file_info[0]
 
     return results

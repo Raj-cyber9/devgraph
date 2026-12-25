@@ -31,26 +31,32 @@ export function makeDemoGraph() {
   const links = [];
   for (const [file, classes] of Object.entries(FILES)) {
     const fid = `file:${file}`;
-    nodes.push({ id: fid, label: file, type: "File" });
+    nodes.push({ id: fid, label: file, type: "File", path: file, language: "python" });
     for (const cls of classes) {
       const cid = `class:${cls}:${file}`;
-      nodes.push({ id: cid, label: cls, type: "Class" });
+      nodes.push({ id: cid, label: cls, type: "Class", kind: "class", path: file, language: "python" });
       links.push({ source: fid, target: cid });
       const count = 3 + Math.floor(rand() * 4);
       const picked = [...METHODS].sort(() => rand() - 0.5).slice(0, count);
       for (const m of picked) {
         const mid = `fn:${cls}.${m}:${file}`;
-        nodes.push({ id: mid, label: m, type: "Function" });
+        nodes.push({ id: mid, label: m, type: "Function", path: file, language: "python" });
         links.push({ source: cid, target: mid });
       }
     }
     if (file === "utils.py") {
       for (const f of LOOSE) {
         const id = `fn:${f}:${file}`;
-        nodes.push({ id, label: f, type: "Function" });
+        nodes.push({ id, label: f, type: "Function", path: file, language: "python" });
         links.push({ source: fid, target: id });
       }
     }
   }
+  const imports = [
+    ["routes.py", "app.py"], ["views.py", "models.py"], ["auth.py", "models.py"], ["app.py", "db.py"],
+    ["tasks.py", "cache.py"], ["views.py", "routes.py"], ["cli.py", "app.py"], ["auth.py", "utils.py"],
+    ["db.py", "utils.py"], ["tasks.py", "db.py"],
+  ];
+  for (const [a, b] of imports) links.push({ source: `file:${a}`, target: `file:${b}`, kind: "imports" });
   return { nodes, links };
 }

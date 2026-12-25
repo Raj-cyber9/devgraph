@@ -10,7 +10,7 @@ const STEPS = [
 ];
 const RANK = { idle: -1, error: -1, cloning: 0, building: 1, ready: 2 };
 
-export default function CommandBar({ url, setUrl, onSubmit, stage, error }) {
+export default function CommandBar({ url, setUrl, onSubmit, stage, error, languages }) {
   const busy = stage === "cloning" || stage === "building";
   const rank = RANK[stage];
 
@@ -59,6 +59,16 @@ export default function CommandBar({ url, setUrl, onSubmit, stage, error }) {
               );
             })}
           </ol>
+        )}
+
+        {stage === "ready" && languages && (
+          <div className="langs" aria-label="Languages found">
+            {Object.entries(languages).map(([name, count]) => (
+              <span key={name} className="lang">
+                {name} {count}
+              </span>
+            ))}
+          </div>
         )}
 
         {stage === "error" && (

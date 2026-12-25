@@ -12,7 +12,8 @@ const SUGGESTIONS = [
 const clock = (t) =>
   new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
-export default function ChatPanel({ repoName, pending, onPendingHandled, onMentions }) {
+export default function ChatPanel({ repoName, label, pending, onPendingHandled, onMentions }) {
+  const shown = label || repoName;
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
@@ -78,7 +79,7 @@ export default function ChatPanel({ repoName, pending, onPendingHandled, onMenti
             {repoName ? (
               <>
                 <p>
-                  Ask anything about <b>{repoName}</b>. Answers come from the knowledge graph, so they name real files,
+                  Ask anything about <b>{shown}</b>. Answers come from the knowledge graph, so they name real files,
                   classes and functions.
                 </p>
                 <p>You can also click a node in the graph and the question is asked for you.</p>
@@ -131,7 +132,7 @@ export default function ChatPanel({ repoName, pending, onPendingHandled, onMenti
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={repoName ? `Ask about ${repoName}` : "Load a repository first"}
+          placeholder={repoName ? `Ask about ${shown}` : "Load a repository first"}
           disabled={!repoName}
           aria-label="Question about the repository"
         />

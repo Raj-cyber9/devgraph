@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import GraphCanvas from "./GraphCanvas";
-import { computeLayout } from "../lib/layout";
+import { computeLayout, computeLayoutAsync } from "../lib/layout";
 import { makeDemoGraph } from "../lib/demo";
 import { getGraphData } from "../api/devgraphApi";
 
@@ -20,6 +20,7 @@ export default function GraphView({ repoName, fx, onToggleFx, onNodeClick, onHov
   const canvasRef = useRef(null);
   const [layout, setLayout] = useState(null);
   const [phase, setPhase] = useState("idle"); // idle | loading | layout | ready | empty | error
+  const [progress, setProgress] = useState(0);
   const [visible, setVisible] = useState(ALL_ON);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(null);
@@ -37,31 +38,32 @@ export default function GraphView({ repoName, fx, onToggleFx, onNodeClick, onHov
       setVisible(ALL_ON);
       return undefined;
     }
-    let cancelled = false;
-    let timer;
+    const control = { cancelled: false };
     setLayout(null);
     setVisible(DEFAULT_REPO_VIEW);
+    setProgress(0);
     setPhase("loading");
     getGraphData(repoName)
       .then((data) => {
-        if (cancelled) return;
+        if (control.cancelled) return null;
         if (!data.nodes?.length) {
           setPhase("empty");
-          return;
+          return null;
         }
         setPhase("layout");
-        timer = setTimeout(() => {
-          if (cancelled) return;
-          setLayout(computeLayout(data));
-          setPhase("ready");
-        }, 40);
+        // runs in short slices, so even a 4,000 node graph never freezes the page
+        return computeLayoutAsync(data, { control, onProgress: setProgress });
+      })
+      .then((result) => {
+        if (!result || control.cancelled) return;
+        setLayout(result);
+        setPhase("ready");
       })
       .catch(() => {
-        if (!cancelled) setPhase("error");
+        if (!control.cancelled) setPhase("error");
       });
     return () => {
-      cancelled = true;
-      clearTimeout(timer);
+      control.cancelled = true;
     };
   }, [repoName]);
 
@@ -107,7 +109,7 @@ export default function GraphView({ repoName, fx, onToggleFx, onNodeClick, onHov
 
   const message = {
     loading: "Reading the graph from Neo4j",
-    layout: "Arranging the nodes",
+    layout: `Arranging the nodes ${Math.round(progress * 100)}%`,
     empty: "The graph is empty. Run the analysis again.",
     error: "Could not load graph data. Is the backend running?",
   }[phase];
@@ -176,7 +178,12 @@ export default function GraphView({ repoName, fx, onToggleFx, onNodeClick, onHov
         {message && (
           <div className={`stage-msg ${phase === "error" ? "bad" : ""}`} role="status">
             {message}
-            {(phase === "loading" || phase === "layout") && <span className="caret" aria-hidden="true" />}
+            {phase === "layout" && (
+              <span className="bar" aria-hidden="true">
+                <i style={{ width: `${Math.round(progress * 100)}%` }} />
+              </span>
+            )}
+            {phase === "loading" && <span className="caret" aria-hidden="true" />}
           </div>
         )}
 
@@ -185,8 +192,9 @@ export default function GraphView({ repoName, fx, onToggleFx, onNodeClick, onHov
         {info && (
           <div className="inspector" style={{ "--c": TYPE_VAR[info.type] }}>
             <div className="insp-head">
-              <span className="insp-type">{info.type === "Function" ? "fn" : info.type.toLowerCase()}</span>
+              <span className="insp-type">{info.type === "Function" ? "fn" : info.kind || info.type.toLowerCase()}</span>
               <span className="insp-name">{info.label}</span>
+              {info.language && <span className="insp-lang">{info.language}</span>}
             </div>
             <div className="insp-path">{info.path}</div>
             <div className="insp-meta">{meta(info)}</div>

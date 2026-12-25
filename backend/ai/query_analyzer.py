@@ -1,5 +1,9 @@
 import re
 
+from backend.parsers.languages import EXTENSIONS
+
+SOURCE_EXTENSIONS = tuple(EXTENSIONS)
+
 def analyze_query(question: str) -> dict:
     """
     Figures out what kind of thing the user is asking about.
@@ -16,8 +20,9 @@ def analyze_query(question: str) -> dict:
     entities = _extract_entities(question)
 
     # Check for file extensions explicitly — strongest possible signal
+    # any supported source extension counts, and trailing punctuation ("app.py?") must not hide it
     has_file_mention = any(
-        w.endswith(".py") or w.endswith(".js") or w.endswith(".ts")
+        w.strip("?.,!;:\"'`()").lower().endswith(SOURCE_EXTENSIONS)
         for w in question.split()
     )
 

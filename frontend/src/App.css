@@ -337,3 +337,11 @@
   .search { margin-left: 0; }
   .stage-hint { display: none; }
 }
+
+/* ---------- additions for the language-aware graph ---------- */
+.stage-msg { gap: 12px; }
+.bar { display: block; width: 220px; height: 12px; border: 2px solid var(--line); background: var(--bg-1); }
+.bar i { display: block; height: 100%; background: var(--amber); }
+.insp-lang { margin-left: auto; color: var(--fg-faint); font-size: 11px; }
+.langs { display: flex; flex-wrap: wrap; gap: 6px; }
+.lang { padding: 0 8px; border: 1px solid var(--line); color: var(--fg-dim); font-size: 12px; }
