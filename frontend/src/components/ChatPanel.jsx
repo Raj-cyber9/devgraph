@@ -1,16 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { askQuestion } from "../api/devgraphApi";
+import { chat } from "../api/devgraphApi";
 import { extractMentions } from "../lib/mentions";
 
 const SUGGESTIONS = [
-  "How does routing work?",
-  "What does this repo depend on?",
+  "Give me an overview of this codebase",
+  "Which files do the most other files depend on?",
   "Where is error handling done?",
+  "How would I add a new feature here?",
 ];
 
 const clock = (t) =>
   new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+
+const errorText = (err) => {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === "string") return detail;
+  if (err?.code === "ERR_NETWORK") return "Could not reach the backend on port 8000. Check that uvicorn is running.";
+  if (err?.code === "ECONNABORTED") return "The assistant took too long to answer. Try a narrower question.";
+  return "Something went wrong. Check the uvicorn terminal for details.";
+};
 
 export default function ChatPanel({ repoName, label, pending, onPendingHandled, onMentions }) {
   const shown = label || repoName;
@@ -21,6 +30,8 @@ export default function ChatPanel({ repoName, label, pending, onPendingHandled, 
   const busy = useRef(false);
   const queue = useRef([]);
   const runRef = useRef(null);
+  // What the model sees. Kept in a ref so a queued question always sees the latest answers.
+  const history = useRef([]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -28,19 +39,18 @@ export default function ChatPanel({ repoName, label, pending, onPendingHandled, 
 
   const run = async (question) => {
     busy.current = true;
+    history.current.push({ role: "user", content: question });
     setMessages((m) => [...m, { role: "user", text: question, at: Date.now() }]);
     setThinking(true);
     try {
-      const res = await askQuestion(repoName, question);
-      const text = res.answer || "The backend returned an empty answer.";
-      setMessages((m) => [...m, { role: "assistant", text, intent: res.intent_detected, at: Date.now() }]);
+      const res = await chat(repoName, [...history.current]); // a copy: the ref keeps changing
+      const text = res.answer || "The assistant returned an empty answer.";
+      history.current.push({ role: "assistant", content: text });
+      setMessages((m) => [...m, { role: "assistant", text, steps: res.steps || [], at: Date.now() }]);
       onMentions?.(extractMentions(text));
     } catch (err) {
-      const why =
-        err.code === "ERR_NETWORK"
-          ? "Could not reach the backend on port 8000. Check that uvicorn is running."
-          : "The backend returned an error. Check the uvicorn terminal for details.";
-      setMessages((m) => [...m, { role: "assistant", text: why, bad: true, at: Date.now() }]);
+      history.current.pop(); // a failed question should not stay in the conversation
+      setMessages((m) => [...m, { role: "assistant", text: errorText(err), bad: true, at: Date.now() }]);
     } finally {
       busy.current = false;
       setThinking(false);
@@ -79,8 +89,8 @@ export default function ChatPanel({ repoName, label, pending, onPendingHandled, 
             {repoName ? (
               <>
                 <p>
-                  Ask anything about <b>{shown}</b>. Answers come from the knowledge graph, so they name real files,
-                  classes and functions.
+                  Ask anything about <b>{shown}</b>. The assistant searches the graph, reads files and searches the text,
+                  then answers with file and line references.
                 </p>
                 <p>You can also click a node in the graph and the question is asked for you.</p>
                 <div className="chips">
@@ -105,7 +115,6 @@ export default function ChatPanel({ repoName, label, pending, onPendingHandled, 
             <header className="msg-head">
               <span className="msg-time">{clock(msg.at)}</span>
               <span className="msg-who">{msg.role === "user" ? "you" : "devgraph"}</span>
-              {msg.intent && <span className="tag">{msg.intent.replace(/_/g, " ")}</span>}
             </header>
             <div className="msg-body">
               {msg.role === "assistant" ? (
@@ -116,12 +125,27 @@ export default function ChatPanel({ repoName, label, pending, onPendingHandled, 
                 msg.text
               )}
             </div>
+            {msg.steps?.length > 0 && (
+              <details className="steps-log">
+                <summary>
+                  Looked at {msg.steps.length} {msg.steps.length === 1 ? "thing" : "things"} to answer this
+                </summary>
+                <ul>
+                  {msg.steps.map((s, j) => (
+                    <li key={j} className={s.ok ? "ok" : "fail"}>
+                      {s.summary}
+                      {!s.ok && <span className="step-note"> (did not work)</span>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </article>
         ))}
 
         {thinking && (
           <div className="thinking" role="status">
-            Reading the graph<span className="caret" aria-hidden="true" />
+            Looking through the code<span className="caret" aria-hidden="true" />
           </div>
         )}
         <div ref={bottomRef} />

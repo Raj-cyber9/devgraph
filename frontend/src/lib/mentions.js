@@ -6,6 +6,7 @@ export function extractMentions(markdown) {
   let m;
   while ((m = re.exec(markdown || ""))) {
     let t = m[1].trim();
+    t = t.replace(/:\d+(?:-\d+)?$/, ""); // path:line citations
     t = t.replace(/\(\)$/, "");
     t = t.replace(/^self\./, "");
     if (t.includes("/")) t = t.split("/").pop();

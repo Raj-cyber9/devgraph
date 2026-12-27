@@ -19,12 +19,15 @@ vi.mock("../src/api/devgraphApi", () => {
     cloneRepo: vi.fn(async () => ({ status: "cloned", repo: "pallets__flask" })),
     buildGraph: vi.fn(async () => ({ repo: "pallets__flask", display: "pallets/flask", languages: { python: 80, typescript: 3 }, graph_summary: {} })),
     getGraphData: vi.fn(async () => ({ nodes, links })),
-    askQuestion: vi.fn(async (_r, q) => ({ intent_detected: "explain_file", answer: `Answer to **${q}** see \`Flask\` and \`app.py\`` })),
+    chat: vi.fn(async (_r, msgs) => ({
+      answer: `Answer to **${msgs.at(-1).content}** see \`Flask\` and \`src/app.py:120\``,
+      steps: [{ tool: "grep", summary: "Searched the text for “Flask”", ok: true }, { tool: "read_file", summary: "Read src/app.py lines 1-80", ok: false }],
+    })),
   };
 });
 
 import App from "../src/App.jsx";
-import { askQuestion } from "../src/api/devgraphApi";
+import { chat } from "../src/api/devgraphApi";
 
 const frames = (n) => act(async () => { stepFrames(n); await Promise.resolve(); });
 const canvas = () => document.querySelector("canvas");
@@ -105,11 +108,12 @@ describe("DevGraph UI", () => {
       }
     }
     expect(clicked).toBe(true);
-    await waitFor(() => expect(askQuestion).toHaveBeenCalledTimes(1));
-    expect(askQuestion.mock.calls[0][0]).toBe("pallets__flask"); // the id, not the display name
-    expect(askQuestion.mock.calls[0][1]).toMatch(/^What (does|is the) /);
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    expect(chat.mock.calls[0][0]).toBe("pallets__flask"); // the id, not the display name
+    expect(chat.mock.calls[0][1].at(-1).content).toMatch(/^What (does|is the) /);
     await waitFor(() => expect(document.querySelector(".msg.assistant")).toBeTruthy());
-    expect(document.querySelector(".tag").textContent).toBe("explain file");
+    expect(document.querySelector(".steps-log summary").textContent).toContain("Looked at 2 things");
+    expect(document.querySelectorAll(".steps-log li.fail").length).toBe(1);
     await frames(6); // mentions (`Flask`, `app.py`) now drive pulsing reticles without throwing
     expect(state.calls.strokes).toBeGreaterThan(0);
   });
@@ -121,6 +125,54 @@ describe("DevGraph UI", () => {
     fireEvent.change(screen.getByLabelText("devgraph analyze"), { target: { value: "https://github.com/nope/nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("repository not found"));
+  });
+});
+
+describe("assistant conversation", () => {
+  afterEach(() => cleanup());
+
+  async function loadRepo() {
+    render(<App />);
+    fireEvent.change(screen.getByLabelText("devgraph analyze"), { target: { value: "https://github.com/pallets/flask" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(document.querySelector(".status .mode").textContent).toBe("ready"));
+  }
+  const send = async (text) => {
+    fireEvent.change(screen.getByLabelText("Question about the repository"), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(document.querySelectorAll(".msg.assistant").length).toBeGreaterThan(0));
+  };
+
+  it("sends the whole conversation, so follow-up questions have context", async () => {
+    chat.mockClear();
+    await loadRepo();
+    await send("first question");
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    fireEvent.change(screen.getByLabelText("Question about the repository"), { target: { value: "and a follow up" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+    const sent = chat.mock.calls[1][1];
+    expect(sent.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect(sent[0].content).toBe("first question");
+    expect(sent[2].content).toBe("and a follow up");
+  });
+
+  it("shows the backend's explanation when the assistant fails, and keeps the history clean", async () => {
+    chat.mockClear();
+    chat.mockRejectedValueOnce({ response: { data: { detail: "Gemini's rate limit was reached. Wait a minute." } } });
+    await loadRepo();
+    await send("will fail");
+    await waitFor(() => expect(document.querySelector(".msg.bad").textContent).toContain("rate limit"));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    fireEvent.change(screen.getByLabelText("Question about the repository"), { target: { value: "retry" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+    expect(chat.mock.calls[1][1].map((m) => m.content)).toEqual(["retry"]); // the failed question is not resent
+  });
+
+  it("citations like `src/app.py:120` are understood as mentions of the file", async () => {
+    const { extractMentions } = await import("../src/lib/mentions.js");
+    expect(extractMentions("see `src/flask/app.py:120` and `ctx.py:10-20` and `Flask.run()`")).toEqual(["app.py", "ctx.py", "run"]);
   });
 });
 
